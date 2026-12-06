@@ -1,0 +1,63 @@
+schema: spec-driven
+
+context: |
+  Encore is a native desktop Spotify client written in Rust: it plays audio on
+  the computer it runs on (Local Device) and can steer playback on other
+  devices (Remote Control). Working name; never use "Spotify" in product names.
+
+  Language: every artifact, identifier, comment and commit is in English.
+  Use the vocabulary of GLOSSARY.md exactly; architectural decisions live in
+  docs/adr/ and must not be contradicted without a new ADR.
+
+  Structure: docs/domains.md is binding. Layers are crates, domains are modules
+  with the same name in every crate, each domain exposes one small interface in
+  `core`, and domains only meet in `shell`. Every capability belongs to exactly
+  one domain listed there. A change that needs to bend a rule says so in its
+  design and updates docs/domains.md in the same change.
+
+  Roadmap: planned changes are GitHub issues grouped in milestones. Read the
+  matching issue before proposing a change, reference it in the proposal, and
+  close it when the change is archived.
+
+  Platforms: Linux and macOS. Linux is verified on every change; never promise
+  macOS behaviour that has not been verified.
+
+  Stack: native GUI with iced (no webview, no Tauri). Cargo workspace with
+  three crates: `core` (decisions; no iced, no runtime, no network), `spotify`
+  (adapters for the port traits defined in `core`: Web API via rspotify, later
+  librespot), `app` (iced views, wiring and the binary).
+
+  Spotify constraints: each user supplies their own Client ID (none is shipped);
+  OAuth is Authorization Code with PKCE through the system browser and a
+  loopback redirect on 127.0.0.1; no client secret. Tokens are stored in the
+  system keyring, never in plain files. Playback requires Spotify Premium.
+  The Web API has no push notifications: playback state is polled.
+
+  Out of scope until a dedicated change says otherwise: offline playback,
+  lyrics, podcasts, social features, MPRIS and media keys, packaging.
+
+  Licence: MIT OR Apache-2.0; dependencies must be compatible.
+
+rules:
+  proposal:
+    - State explicitly what is out of scope
+    - Name the domain (docs/domains.md) that owns each capability
+  specs:
+    - One capability per user-visible behaviour
+    - Specify observable outcomes and time bounds, not mechanisms
+  design:
+    - Keep rspotify and librespot behind the port traits owned by `core`
+    - State which domains the change touches and confirm it respects every rule of docs/domains.md
+    - Do not add a seam where nothing varies; a trait needs a real adapter and a fake
+  tasks:
+    - Strict TDD, always. Each behaviour is two ordered tasks, a failing test (red) then the code that makes it pass (green)
+    - Each scenario becomes a test of `core` through a domain's interface, against fake adapters
+    - Name the domain module each task works in
+    - No automated test may contact the real Spotify service
+
+operations:
+  apply:
+    guidance:
+      - Red before green, with no exception. Write the test, run it, see it fail for the expected reason, and only then write production code
+      - Commits follow Conventional Commits, with no AI attribution
+      - Verify on Linux; list anything left unverified on macOS
