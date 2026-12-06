@@ -5,6 +5,7 @@
 //!
 //! This library holds the pure checks; `tests/rules.rs` applies them to the workspace.
 
+use std::collections::HashMap;
 use std::path::{Component, Path};
 
 /// Module directories under a crate's `src/` that are not domains.
@@ -89,13 +90,33 @@ pub fn module_path(crate_ident: &str, rel: &Path) -> Vec<String> {
     path
 }
 
-/// Every path in `source` rooted at `crate`, `self`, `super` or a workspace crate (`encore_*`),
+/// Every path in `source` rooted at `crate`, `self`, `super`, a workspace crate (`encore_*`)
+/// or an alias of one of these (`use encore_core as domain;`, wherever it is declared),
 /// resolved to an absolute module path (crate name first) from the file's module `module`.
 /// Grouped imports (`use crate::{a, b::C}`) yield one path per item.
 /// Comments, string and character literals are ignored.
 pub fn resolved_paths(source: &str, module: &[String]) -> Vec<Vec<String>> {
     let tokens = tokenize(source);
+    // An alias may be used before it is declared, or rename another alias:
+    // scan again until no new alias appears.
+    let mut aliases = HashMap::new();
+    loop {
+        let (paths, found) = scan(&tokens, module, &aliases);
+        if found.len() == aliases.len() {
+            return paths;
+        }
+        aliases = found;
+    }
+}
+
+/// The paths of `tokens` resolved with `aliases`, and the aliases they declare.
+fn scan(
+    tokens: &[Token],
+    module: &[String],
+    aliases: &HashMap<String, Vec<String>>,
+) -> (Vec<Vec<String>>, HashMap<String, Vec<String>>) {
     let mut paths = Vec::new();
+    let mut declared = aliases.clone();
     let mut i = 0;
     while i < tokens.len() {
         // A path starts at an identifier that is not itself preceded by `::`.
@@ -105,9 +126,9 @@ pub fn resolved_paths(source: &str, module: &[String]) -> Vec<Vec<String>> {
             i += 1;
             continue;
         }
-        let (segments, next) = read_segments(&tokens, i);
+        let (segments, next) = read_segments(tokens, i);
         i = next.max(i + 1);
-        let Some(base) = resolve_root(&segments, module) else {
+        let Some(base) = resolve_root(&segments, module, aliases) else {
             continue;
         };
         // `prefix::{a, b::c, d::{..}}`: one path per item.
@@ -124,9 +145,10 @@ pub fn resolved_paths(source: &str, module: &[String]) -> Vec<Vec<String>> {
                     Token::Close => depth -= 1,
                     Token::Comma if depth == 1 => expect_item = true,
                     Token::Ident(_) if depth == 1 && expect_item => {
-                        let (items, after) = read_segments(&tokens, j);
+                        let (items, after) = read_segments(tokens, j);
                         let mut full = base.clone();
                         push_resolved(&mut full, &items);
+                        declare_alias(tokens, after, &full, &mut declared);
                         paths.push(full);
                         expect_item = false;
                         j = after;
@@ -138,10 +160,27 @@ pub fn resolved_paths(source: &str, module: &[String]) -> Vec<Vec<String>> {
             }
             i = j;
         } else {
+            declare_alias(tokens, next, &base, &mut declared);
             paths.push(base);
         }
     }
-    paths
+    (paths, declared)
+}
+
+/// Records `path` under the name that follows at `at` as `as name`, if any.
+fn declare_alias(
+    tokens: &[Token],
+    at: usize,
+    path: &[String],
+    declared: &mut HashMap<String, Vec<String>>,
+) {
+    if let (Some(Token::Ident(keyword)), Some(Token::Ident(name))) =
+        (tokens.get(at), tokens.get(at + 1))
+        && keyword == "as"
+        && name != "_"
+    {
+        declared.insert(name.clone(), path.to_vec());
+    }
 }
 
 /// The paths of `source` that reach into a domain other than `own_domain`.
@@ -204,12 +243,18 @@ fn read_segments(tokens: &[Token], start: usize) -> (Vec<String>, usize) {
     (segments, i)
 }
 
-/// Resolves a path's root against the current module; `None` when the root is not ours.
-fn resolve_root(segments: &[String], module: &[String]) -> Option<Vec<String>> {
+/// Resolves a path's root against the current module and the known aliases;
+/// `None` when the root is not ours.
+fn resolve_root(
+    segments: &[String],
+    module: &[String],
+    aliases: &HashMap<String, Vec<String>>,
+) -> Option<Vec<String>> {
     let first = segments.first()?;
     let mut base = match first.as_str() {
         "crate" => vec![module.first()?.clone()],
         "self" | "super" => module.to_vec(),
+        name if aliases.contains_key(name) => aliases[name].clone(),
         name if name.starts_with("encore_") => vec![name.to_string()],
         _ => return None,
     };
@@ -510,6 +555,64 @@ mod tests {
             &domains(),
         );
         assert_eq!(found, vec!["encore_core::playback::State".to_string()]);
+    }
+
+    fn app_session_file() -> Vec<String> {
+        path(&["encore_app", "session"])
+    }
+
+    #[test]
+    fn a_renamed_crate_is_followed() {
+        let found = cross_domain_paths(
+            "use encore_core as domain; use domain::playback::State;",
+            &app_session_file(),
+            "session",
+            &domains(),
+        );
+        assert_eq!(found, vec!["encore_core::playback::State".to_string()]);
+    }
+
+    #[test]
+    fn an_alias_declared_after_its_use_is_followed() {
+        let found = cross_domain_paths(
+            "fn f(x: domain::playback::State) {} use encore_core as domain;",
+            &app_session_file(),
+            "session",
+            &domains(),
+        );
+        assert_eq!(found, vec!["encore_core::playback::State".to_string()]);
+    }
+
+    #[test]
+    fn aliases_in_grouped_imports_and_extern_crate_are_followed() {
+        let source = "use encore_core::{self as a, shared}; extern crate encore_spotify as b; \
+                      fn f(x: a::playback::State, y: b::devices::Adapter) {}";
+        let found = cross_domain_paths(source, &app_session_file(), "session", &domains());
+        assert_eq!(
+            found,
+            vec![
+                "encore_core::playback::State".to_string(),
+                "encore_spotify::devices::Adapter".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_renamed_crate_root_is_followed() {
+        let found = cross_domain_paths(
+            "use crate as root; use root::playback::State;",
+            &session_file(),
+            "session",
+            &domains(),
+        );
+        assert_eq!(found, vec!["encore_core::playback::State".to_string()]);
+    }
+
+    #[test]
+    fn casts_are_not_aliases() {
+        let source = "let n = count as u32; let m = u32::MAX; let k = crate::shared::N as usize;";
+        let found = cross_domain_paths(source, &session_file(), "session", &domains());
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]
