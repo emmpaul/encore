@@ -3,6 +3,7 @@
 //! Interface: [`State`], [`Message`], [`Effect`], [`update`], [`view_model`].
 //! Time enters only through the instants carried by messages.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use crate::shared::Error;
@@ -113,8 +114,11 @@ pub struct State {
     stale: bool,
     /// What the last command is expected to have done, shown until a report replaces it.
     expectation: Option<Progress>,
-    /// Commands sent and not answered yet.
-    commands_pending: u32,
+    /// A command was sent and not answered yet.
+    command_in_flight: bool,
+    /// Commands pressed while another was in flight, sent one at a time in press order
+    /// so that Spotify receives them in that order.
+    queued: VecDeque<Command>,
     /// The fetch in flight was requested after every command had been answered,
     /// so its report replaces the expectation.
     fetch_replaces_expectation: bool,
@@ -143,7 +147,8 @@ impl Default for State {
             not_before: None,
             stale: false,
             expectation: None,
-            commands_pending: 0,
+            command_in_flight: false,
+            queued: VecDeque::new(),
             fetch_replaces_expectation: false,
             fetch_again_on_return: false,
             command_error: None,
@@ -173,7 +178,7 @@ impl State {
         let due = reached(self.next_fetch_at) && reached(self.not_before);
         if due && self.visible && !self.fetch_in_flight {
             self.fetch_in_flight = true;
-            self.fetch_replaces_expectation = self.commands_pending == 0;
+            self.fetch_replaces_expectation = !self.commands_outstanding();
             vec![Effect::FetchPlayback]
         } else {
             Vec::new()
@@ -192,14 +197,23 @@ impl State {
         self.fetch_again_on_return = false;
     }
 
-    /// Bookkeeping when a command is answered at `at`: once none is pending, a fetch is due.
-    fn command_answered(&mut self, at: Instant) {
+    /// Whether a command is in flight or waiting to be sent.
+    fn commands_outstanding(&self) -> bool {
+        self.command_in_flight || !self.queued.is_empty()
+    }
+
+    /// Bookkeeping when a command is answered at `at`: sends the next queued command,
+    /// or, once none is left, makes a fetch due.
+    fn command_answered(&mut self, at: Instant) -> Vec<Effect> {
         self.see(at);
-        self.commands_pending = self.commands_pending.saturating_sub(1);
-        if self.commands_pending == 0 {
-            self.next_fetch_at = None;
-            self.fetch_again_on_return = self.fetch_in_flight;
+        self.command_in_flight = false;
+        if let Some(next) = self.queued.pop_front() {
+            self.command_in_flight = true;
+            return vec![Effect::SendCommand(next)];
         }
+        self.next_fetch_at = None;
+        self.fetch_again_on_return = self.fetch_in_flight;
+        self.fetch_if_due()
     }
 
     /// The progress shown on the current track: the expectation if any, else the report.
@@ -249,10 +263,15 @@ impl State {
             is_playing,
             since: now,
         });
-        self.commands_pending += 1;
         // A fetch already in flight was requested before this command.
         self.fetch_replaces_expectation = false;
-        vec![Effect::SendCommand(command)]
+        if self.command_in_flight {
+            self.queued.push_back(command);
+            Vec::new()
+        } else {
+            self.command_in_flight = true;
+            vec![Effect::SendCommand(command)]
+        }
     }
 
     fn send_if(&mut self, enabled: bool, command: Command) -> Vec<Effect> {
@@ -403,24 +422,26 @@ pub fn update(state: &mut State, message: Message) -> Vec<Effect> {
         }
         Message::CommandSucceeded { at } => {
             state.command_error = None;
-            state.command_answered(at);
-            state.fetch_if_due()
+            state.command_answered(at)
         }
         Message::CommandFailed {
             error: Error::SessionEnded,
             at,
         } => {
-            state.command_answered(at);
+            state.queued.clear();
+            state.see(at);
+            state.command_in_flight = false;
             vec![Effect::SessionEnded]
         }
         Message::CommandFailed { error, at } => {
+            // The queued commands were pressed against an expectation that did not hold.
+            state.queued.clear();
             state.expectation = None;
             if let Error::RateLimited { retry_after } = error {
                 state.not_before = Some(at + retry_after);
             }
             state.command_error = Some((error, at));
-            state.command_answered(at);
-            state.fetch_if_due()
+            state.command_answered(at)
         }
         Message::PlayPausePressed => {
             let controls = state.controls();

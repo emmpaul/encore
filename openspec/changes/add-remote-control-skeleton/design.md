@@ -120,7 +120,7 @@ Episodes, ads and empty players collapse into `NothingToShow` in the adapter. `A
 
 ### 6. Optimistic commands
 
-On a control press, `core` records an expectation (for example "paused"), applies it to the view model at once, and returns `SendCommand`. When the command result arrives it makes a fetch due immediately. The first playback state fetched after the command completes replaces the expectation, whatever it says. A failed command drops the expectation, sets the error message, and also makes a fetch due.
+On a control press, `core` records an expectation (for example "paused"), applies it to the view model at once, and returns `SendCommand`. When the command result arrives it makes a fetch due immediately. The first playback state fetched after the command completes replaces the expectation, whatever it says. A failed command drops the expectation, sets the error message, and also makes a fetch due. Commands go out one at a time: a press while a command is unanswered updates the expectation at once but queues its command, sent when the previous one is answered, so Spotify cannot receive Play before an earlier Pause. A failed command also drops the commands queued behind it, since they were pressed against an expectation that did not hold.
 
 Next and previous have no predictable result, so their expectation is only "position reset, awaiting new track"; the view keeps the old track until Spotify reports the new one.
 

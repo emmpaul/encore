@@ -856,9 +856,11 @@ mod commands_give_immediate_feedback {
         let mut state = after_fetch(playing(), t0);
         tick(&mut state, t0 + ms(250));
         press(&mut state, Message::PlayPausePressed);
+        press(&mut state, Message::PlayPausePressed);
 
+        assert!(track_view(&view_model(&state)).is_playing);
         assert_eq!(
-            press(&mut state, Message::PlayPausePressed),
+            command_succeeded(&mut state, t0 + ms(400)),
             vec![Effect::SendCommand(Command::Play)]
         );
     }
@@ -971,6 +973,64 @@ mod commands_give_immediate_feedback {
         let view = view_model(&state);
         assert_eq!(track_view(&view).title, "Paranoid Android");
         assert_eq!(track_view(&view).elapsed, Duration::ZERO);
+    }
+}
+
+mod commands_are_sent_in_order {
+    use super::*;
+    use crate::shared::Error;
+
+    #[test]
+    fn a_press_while_a_command_is_pending_waits_for_its_answer() {
+        let t0 = Instant::now();
+        let mut state = after_fetch(playing(), t0);
+        tick(&mut state, t0 + ms(250));
+
+        assert_eq!(
+            press(&mut state, Message::PlayPausePressed),
+            vec![Effect::SendCommand(Command::Pause)]
+        );
+        assert_eq!(press(&mut state, Message::PlayPausePressed), vec![]);
+        assert_eq!(press(&mut state, Message::NextPressed), vec![]);
+    }
+
+    #[test]
+    fn queued_commands_are_sent_one_at_a_time_in_press_order() {
+        let t0 = Instant::now();
+        let mut state = after_fetch(playing(), t0);
+        tick(&mut state, t0 + ms(250));
+        press(&mut state, Message::PlayPausePressed);
+        press(&mut state, Message::PlayPausePressed);
+        press(&mut state, Message::NextPressed);
+
+        assert_eq!(
+            command_succeeded(&mut state, t0 + ms(400)),
+            vec![Effect::SendCommand(Command::Play)]
+        );
+        assert_eq!(
+            command_succeeded(&mut state, t0 + ms(500)),
+            vec![Effect::SendCommand(Command::Next)]
+        );
+        assert_eq!(command_succeeded(&mut state, t0 + ms(600)), vec![FETCH]);
+    }
+
+    #[test]
+    fn a_failed_command_drops_the_commands_queued_behind_it() {
+        let t0 = Instant::now();
+        let mut state = after_fetch(playing(), t0);
+        tick(&mut state, t0 + ms(250));
+        press(&mut state, Message::PlayPausePressed);
+        press(&mut state, Message::PlayPausePressed);
+
+        assert_eq!(
+            command_failed(&mut state, Error::Unreachable, t0 + ms(400)),
+            vec![FETCH]
+        );
+        assert_eq!(
+            fetched(&mut state, playing(), t0 + ms(600)),
+            vec![],
+            "the queued play is never sent"
+        );
     }
 }
 
