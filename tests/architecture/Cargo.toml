@@ -1,0 +1,13 @@
+[package]
+name = "encore-architecture"
+description = "Workspace test that keeps the structural rules of docs/domains.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
