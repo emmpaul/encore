@@ -1,0 +1,38 @@
+[package]
+name = "encore-app"
+description = "Encore's rendering: iced views, wiring and the binary"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "encore"
+path = "src/main.rs"
+
+[dependencies]
+encore-core = { path = "../core" }
+encore-spotify = { path = "../spotify" }
+# Executor: tokio (async effects run inside `iced::Task`s with tokio-based
+# adapters; also provides `iced::time::every`). Rendering: tiny-skia (software)
+# only. wgpu drew visual artefacts on an NVIDIA GPU under KDE Wayland, and this
+# interface does not need a GPU (see the change's design.md). Display servers:
+# Wayland and X11, both loaded at run time, so the build needs no system
+# development package.
+iced = { version = "0.14", default-features = false, features = [
+    "tokio",
+    "tiny-skia",
+    "crisp",
+    "web-colors",
+    "wayland",
+    "x11",
+] }
+
+[dev-dependencies]
+# Drives `iced::Task`s in tests: `iced_runtime::task::into_stream` and a blocking executor.
+futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
+iced_runtime = "0.14"
+
+[lints]
+workspace = true

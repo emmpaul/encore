@@ -1,0 +1,29 @@
+[package]
+name = "encore-spotify"
+description = "Encore's adapters: talks to Spotify and the operating system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false }
+directories = "6.0.0"
+encore-core = { path = "../core" }
+form_urlencoded = "1.2.3"
+keyring = "4.2.0"
+open = "5.4.5"
+rspotify = { version = "0.16.1", default-features = false, features = ["client-reqwest", "reqwest-rustls-tls"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1.54.1", features = ["net", "io-util", "rt", "macros", "sync"] }
+toml = "1.2.3"
+
+[dev-dependencies]
+http = "1"
+reqwest = { version = "0.12", default-features = false }
+tokio = { version = "1.54.1", features = ["rt", "macros", "net", "io-util", "time"] }
+
+[lints]
+workspace = true

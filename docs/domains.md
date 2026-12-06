@@ -72,7 +72,7 @@ Do not add a seam where nothing varies. A trait with one implementation and no f
 These hold for every change. A change that needs to break one says so in its design and updates this file.
 
 1. **A domain never reaches into another domain.** In any crate, code under `session/` does not import from `playback/`, and so on. Only `shell` (in `core`) and the composition code in `app` see several domains.
-2. **What two domains both need lives in `shared/`.** Types only (for example the error enum for Spotify failures, a track, a device name). No behaviour that belongs to a domain.
+2. **What two domains both need lives in `shared/`.** In `core`, types only (for example the error enum for Spotify failures, a track, a device name). In `spotify`, `shared/` may also hold the adapter infrastructure that several adapters use: the authenticated connection to Spotify, the keyring store, and the extraction of library errors into the shared error enum. Neither may hold behaviour that belongs to a domain, nor any decision about what the user sees.
 3. **Domains talk through `shell`.** When something in one domain matters to another (playback learns that the Session has ended), the first returns it as an effect or exposes it in its interface, and `shell` passes it on as a message to the second.
 4. **`core` stays pure.** No `iced`, no `tokio`, no `rspotify`, no file or network access, no reading the clock. Time arrives in messages.
 5. **`spotify` holds no decisions.** An adapter translates: library types into `core` types, library errors into the shared error enum. If an adapter contains an `if` about what the user should see, that logic belongs in `core`.

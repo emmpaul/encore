@@ -47,6 +47,10 @@ After the user activates a control, the view SHALL reflect the expected result w
 - **WHEN** Spotify's reported state contradicts the expected result of a command
 - **THEN** the view shows the state reported by Spotify
 
+#### Scenario: Quick presses reach Spotify in order
+- **WHEN** the user activates a control while a previous command has not been answered yet
+- **THEN** the view reflects the expected result at once, and the new command is sent only after the previous one is answered, so that Spotify receives the commands in the order they were pressed
+
 ### Requirement: Controls are disabled without a playable target
 The play/pause, next and previous controls SHALL be disabled whenever there is no Active Device, and whenever the Active Device has nothing the application can show as a track.
 
