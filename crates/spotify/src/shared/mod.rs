@@ -11,9 +11,7 @@ pub(crate) mod stub;
 
 pub(crate) use client::{Endpoints, new_client};
 pub(crate) use connection::{Connection, Persist, Slot};
-pub(crate) use credentials::{
-    KeyringUnavailable, delete_refresh_token, load_refresh_token, save_refresh_token,
-};
+pub(crate) use credentials::{CredentialStore, KeyringUnavailable};
 pub(crate) use failure::{Extracted, Failure};
 
 /// The redirect URI to register in the Spotify Developer Dashboard.

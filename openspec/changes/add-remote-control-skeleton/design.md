@@ -142,6 +142,7 @@ Next and previous have no predictable result, so their expectation is only "posi
 - **Credentials**: only the refresh token is persisted, in the system keyring through the `keyring` crate, under service `encore`. Access tokens live in memory. `rspotify`'s own token cache file is disabled.
 - The keyring backend is chosen to be pure Rust on Linux (Secret Service over `zbus`) so that no system development package is needed to build.
 - If the keyring write fails, the adapter reports it as a non-fatal warning carried in the successful sign-in result; `core` turns it into the message required by the spec.
+- Keyring operations run one at a time, in the order started, each in a task of its own so that dropping its caller cannot interrupt it. Each sign-in and restore starts a generation; signing out or abandoning a sign-in (cancel, failure) ends it. A refresh token of an ended generation is no longer written, and one it already wrote is removed. So a refresh still in flight on a cloned connection, or a cancelled sign-in caught mid-write, cannot bring the credentials back after the user signed out or cancelled.
 
 ### 9. Mapping Spotify responses
 
@@ -158,7 +159,7 @@ Settled during implementation:
 
 - Every spec scenario maps to at least one `core` test, named after the scenario, written through the interface of the owning domain (or of `shell` when two domains are involved) and asserting on the view model and the returned effects.
 - An architecture test at workspace level fails when a file under one domain's directory imports another domain, in any crate, or when `encore-core`'s dependency tree contains a GUI, runtime or network crate. It is the automated guard for `docs/domains.md`.
-- `encore-spotify` tests cover the pure parts (model mapping, error mapping, callback parsing, config file round-trip in a temporary directory) and the loopback listener against a local TCP client. Nothing contacts Spotify. The keyring is not exercised by automated tests.
+- `encore-spotify` tests cover the pure parts (model mapping, error mapping, callback parsing, config file round-trip in a temporary directory) and the loopback listener against a local TCP client. Nothing contacts Spotify. The system keyring is not exercised by automated tests; the ordering of keyring operations is, against an in-memory keyring.
 - `encore-app` has no automated tests in this change: it renders the view model and forwards messages. It is verified by the manual checklist in the last task group, with a real account.
 
 ## Risks / Trade-offs

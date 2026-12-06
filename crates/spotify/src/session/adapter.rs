@@ -1,7 +1,6 @@
 //! The real `session::Port`: config file, system browser, loopback listener, keyring.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 
 use encore_core::session::{Port, SignInOutcome};
 use encore_core::shared::Error;
@@ -9,14 +8,12 @@ use encore_core::shared::Error;
 use super::config::ConfigFile;
 use super::listener::REDIRECT_ADDRESS;
 use super::sign_in::sign_in;
-use crate::shared::{
-    Connection, Endpoints, KeyringUnavailable, Persist, Slot, delete_refresh_token,
-    load_refresh_token, save_refresh_token,
-};
+use crate::shared::{Connection, CredentialStore, Endpoints, KeyringUnavailable, Slot};
 
 /// Signs in and out, restores the Session, and stores the Client ID.
 pub struct SessionAdapter {
     slot: Slot,
+    credentials: CredentialStore,
     config: Option<ConfigFile>,
     endpoints: Endpoints,
     address: SocketAddr,
@@ -25,12 +22,14 @@ pub struct SessionAdapter {
 impl SessionAdapter {
     pub(crate) fn new(
         slot: Slot,
+        credentials: CredentialStore,
         config: Option<ConfigFile>,
         endpoints: Endpoints,
         address: SocketAddr,
     ) -> Self {
         Self {
             slot,
+            credentials,
             config,
             endpoints,
             address,
@@ -42,6 +41,7 @@ impl SessionAdapter {
     pub(crate) fn production(slot: Slot) -> Self {
         Self::new(
             slot,
+            CredentialStore::system(),
             ConfigFile::in_default_directory(),
             Endpoints::spotify(),
             REDIRECT_ADDRESS,
@@ -70,40 +70,50 @@ impl Port for SessionAdapter {
     }
 
     async fn restore_session(&self, client_id: &str) -> Result<bool, Error> {
-        let Ok(Some(refresh_token)) = load_refresh_token().await else {
+        let Ok(Some(refresh_token)) = self.credentials.load().await else {
             return Ok(false);
         };
+        let generation = self.credentials.begin();
         let connection = Connection::restore(
             client_id,
             &refresh_token,
             &self.endpoints,
-            persist_rotated(),
+            self.credentials.persist(generation),
         )
         .await?;
         *self.slot.write().await = Some(connection);
         Ok(true)
     }
 
+    /// Cancelling drops this future: the attempt then ends, and a refresh token it
+    /// stored is removed.
     async fn start_sign_in(&self, client_id: &str) -> Result<SignInOutcome, Error> {
+        let attempt = self.credentials.attempt();
         let connection = sign_in(
             client_id,
             self.address,
             &self.endpoints,
             |url: &str| open::that_detached(url),
-            persist_rotated(),
+            self.credentials.persist(attempt.generation()),
         )
         .await?;
         let saved = match connection.refresh_token().await {
-            Some(refresh_token) => save_refresh_token(refresh_token).await,
+            Some(refresh_token) => {
+                self.credentials
+                    .save(attempt.generation(), refresh_token)
+                    .await
+            }
             None => Err(KeyringUnavailable),
         };
         *self.slot.write().await = Some(connection);
+        attempt.keep();
         Ok(sign_in_outcome(saved))
     }
 
+    /// Clones of the Connection may still be refreshing: `forget` stops their writes.
     async fn sign_out(&self) {
         *self.slot.write().await = None;
-        if delete_refresh_token().await.is_err() {
+        if self.credentials.forget().await.is_err() {
             eprintln!("encore: could not remove the credentials from the system keyring");
         }
     }
@@ -116,25 +126,11 @@ pub(crate) fn sign_in_outcome(saved: Result<(), KeyringUnavailable>) -> SignInOu
     }
 }
 
-/// Stores a rotated refresh token in the background; a failure is logged, not reported.
-fn persist_rotated() -> Persist {
-    Arc::new(|refresh_token: &str| {
-        let refresh_token = refresh_token.to_owned();
-        tokio::spawn(async move {
-            if save_refresh_token(refresh_token).await.is_err() {
-                eprintln!(
-                    "encore: could not store the refreshed credentials in the system keyring"
-                );
-            }
-        });
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::session::config::ConfigFile;
-    use crate::shared::{Endpoints, KeyringUnavailable, Slot};
+    use crate::shared::{CredentialStore, Endpoints, KeyringUnavailable, Slot};
     use encore_core::session::{Port, SignInOutcome};
     use encore_core::shared::Error;
     use std::path::PathBuf;
@@ -173,6 +169,7 @@ mod tests {
     fn adapter(config: Option<ConfigFile>) -> SessionAdapter {
         SessionAdapter::new(
             Slot::default(),
+            CredentialStore::unavailable(),
             config,
             nowhere(),
             "127.0.0.1:0".parse().unwrap(),
@@ -231,6 +228,7 @@ mod tests {
         let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let adapter = SessionAdapter::new(
             Slot::default(),
+            CredentialStore::unavailable(),
             None,
             nowhere(),
             taken.local_addr().unwrap(),
