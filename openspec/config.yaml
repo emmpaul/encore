@@ -61,3 +61,10 @@ operations:
       - Red before green, with no exception. Write the test, run it, see it fail for the expected reason, and only then write production code
       - Commits follow Conventional Commits, with no AI attribution
       - Verify on Linux; list anything left unverified on macOS
+      - When a task group is finished, comment on the change's GitHub issue with the groups done and what remains
+      - Reference the change's GitHub issue in the pull request body with "Closes #N"
+    archive:
+      guidance:
+        - Close the change's GitHub issue if it is still open, with a comment linking the archived change
+        - Update the issues of later changes whose open questions or scope this change resolved or altered
+        - Close the milestone once all of its issues are closed
