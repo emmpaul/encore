@@ -31,3 +31,23 @@ _Avoid_: Login, auth, connection
 **Client ID**:
 The identifier of a Spotify developer app, supplied by each user for their own app; this application ships without one.
 _Avoid_: API key, app key
+
+**Redirect URI**:
+The address Spotify sends the browser back to after sign-in, `http://127.0.0.1:8898/callback`; each user registers it in their own Spotify developer app.
+_Avoid_: Callback URL, redirect URL, return address
+
+**Credentials**:
+What this application keeps in the system keyring so that the Session survives restarts; never the Spotify password, and never written to a plain file.
+_Avoid_: Token, refresh token, login
+
+**Playback State**:
+What Spotify reports about playback on the account at a given moment: the Active Device, if any, and what it plays, with position, duration, whether it is playing, and which commands it allows.
+_Avoid_: Player state, now playing, status
+
+**Command**:
+A request to the Active Device to change its playback: play, pause, next or previous.
+_Avoid_: Action, control, instruction
+
+**Stale**:
+Said of the Playback State shown when the latest attempt to fetch it failed, so it may no longer match what is playing.
+_Avoid_: Outdated, cached, offline
